@@ -13,7 +13,7 @@ use Laminas\View\Renderer\PhpRenderer;
 final class AsseticMiddlewareFactory implements FactoryInterface
 {
 
-    public function __invoke(ContainerInterface $container, $requestedName, array $options = null): object
+    public function __invoke(ContainerInterface $container, $requestedName, ?array $options = null): object
     {
         /** @var AsseticService $asseticService */
         $asseticService = $container->get(AsseticService::class);

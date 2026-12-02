@@ -15,7 +15,7 @@ class ApplicationFactory implements FactoryInterface
      * @param string $requestedName
      * @return Application
      */
-    public function __invoke(ContainerInterface $container, $requestedName, array $options = null)
+    public function __invoke(ContainerInterface $container, $requestedName, ?array $options = null)
     {
         $cliApplication = new Application('AsseticBundle', '3.x');
 

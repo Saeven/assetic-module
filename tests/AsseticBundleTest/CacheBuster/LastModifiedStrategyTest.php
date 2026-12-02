@@ -34,4 +34,12 @@ final class LastModifiedStrategyTest extends TestCase
         );
     }
 
+    public function testAssetWithoutTargetPathIsLeftUntouched(): void
+    {
+        $asset = new FileAsset(TEST_ASSETS_DIR . '/css/global.css');
+
+        $this->assertNull($this->cacheBuster->process($asset, new AssetFactory('')));
+        $this->assertNull($asset->getTargetPath());
+    }
+
 }

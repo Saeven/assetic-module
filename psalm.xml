@@ -3,6 +3,8 @@
     errorLevel="7"
     resolveFromConfigFile="true"
     allowStringToStandInForClass="true"
+    findUnusedCode="false"
+    ensureOverrideAttribute="false"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xmlns="https://getpsalm.org/schema/config"
     xsi:schemaLocation="https://getpsalm.org/schema/config vendor/vimeo/psalm/config.xsd"
@@ -13,4 +15,9 @@
             <directory name="vendor" />
         </ignoreFiles>
     </projectFiles>
+
+    <issueHandlers>
+        <!-- Public library classes are meant to be extensible; making them final would be a BC break. -->
+        <ClassMustBeFinal errorLevel="suppress" />
+    </issueHandlers>
 </psalm>

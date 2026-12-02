@@ -18,12 +18,12 @@ class ServiceFactory implements FactoryInterface
      * @param string $requestedName
      * @return Service
      */
-    public function __invoke(ContainerInterface $container, $requestedName, array $options = null)
+    public function __invoke(ContainerInterface $container, $requestedName, ?array $options = null)
     {
         $asseticConfig = $container->get('AsseticConfiguration');
         if ($asseticConfig->detectBaseUrl()) {
             /** @var \Laminas\Http\PhpEnvironment\Request $request */
-            if (class_exists(MezzioApp::class)) { // is expressive app
+            if ($this->isMezzioApplication()) {
                 $urlHelper = $container->get(UrlHelper::class);
                 $asseticConfig->setBaseUrl($urlHelper->getBasePath());
             } else {
@@ -46,6 +46,14 @@ class ServiceFactory implements FactoryInterface
         }
 
         return $asseticService;
+    }
+
+    /**
+     * Whether the module runs inside a Mezzio application (as opposed to Laminas MVC).
+     */
+    protected function isMezzioApplication(): bool
+    {
+        return class_exists(MezzioApp::class);
     }
 
 }

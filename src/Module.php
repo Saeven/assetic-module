@@ -19,11 +19,19 @@ class Module implements ConfigProviderInterface, BootstrapListenerInterface
     {
         /** @var MvcEvent $e */
         // Only attach the Listener if the request came in through http(s)
-        if (PHP_SAPI !== 'cli') {
+        if (!$this->isCli()) {
             $app = $e->getApplication();
 
             $app->getServiceManager()->get(Listener::class)->attach($app->getEventManager());
         }
+    }
+
+    /**
+     * Whether the current request runs on the command line.
+     */
+    protected function isCli(): bool
+    {
+        return PHP_SAPI === 'cli';
     }
 
     /**
