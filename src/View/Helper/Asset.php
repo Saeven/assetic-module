@@ -17,6 +17,7 @@ use Assetic\Asset\AssetCollection;
  *
  * @package Fabiang\AsseticBundle\View\Helper
  * @psalm-suppress PropertyNotSetInConstructor Upstream issue with contructor
+ * @extends Container\AbstractStandalone<array-key, mixed>
  */
 class Asset extends Container\AbstractStandalone
 {

@@ -24,6 +24,7 @@ final class ServiceTest extends TestCase
     private AsseticBundle\Service $object;
     private array $defaultOptions = [];
     private AsseticBundle\Configuration $configuration;
+    private ?string $temporaryDirectory = null;
 
     /**
      * Sets up the fixture, for example, opens a network connection.
@@ -84,6 +85,65 @@ final class ServiceTest extends TestCase
 
         $this->configuration = new AsseticBundle\Configuration($this->defaultOptions);
         $this->object        = new AsseticBundle\Service($this->configuration);
+    }
+
+    protected function tearDown(): void
+    {
+        if (null !== $this->temporaryDirectory && is_dir($this->temporaryDirectory)) {
+            $this->removeDirectory($this->temporaryDirectory);
+        }
+    }
+
+    private function removeDirectory(string $path): void
+    {
+        foreach (scandir($path) as $entry) {
+            if ('.' === $entry || '..' === $entry) {
+                continue;
+            }
+
+            $entryPath = $path . '/' . $entry;
+            if (is_dir($entryPath)) {
+                $this->removeDirectory($entryPath);
+            } else {
+                unlink($entryPath);
+            }
+        }
+        rmdir($path);
+    }
+
+    private function createTemporaryDirectory(string $baseDirectory): string
+    {
+        $this->temporaryDirectory = $baseDirectory . '/' . uniqid('service_', true);
+        mkdir($this->temporaryDirectory);
+
+        return $this->temporaryDirectory;
+    }
+
+    /**
+     * Registers RecordingStrategy for a mocked renderer and returns the renderer.
+     */
+    private function createRecordingRenderer(): RendererInterface
+    {
+        $renderer = $this->prophesize(RendererInterface::class)->reveal();
+        $this->configuration->addRendererToStrategy(get_class($renderer), RecordingStrategy::class);
+
+        return $renderer;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function getRecordedTargetPaths(RendererInterface $renderer): array
+    {
+        /** @var RecordingStrategy $strategy */
+        $strategy = $this->object->getStrategyForRenderer($renderer);
+
+        $paths = [];
+        foreach ($strategy->assets as $asset) {
+            $paths[] = $asset->getTargetPath();
+        }
+
+        return $paths;
     }
 
     /**
@@ -479,6 +539,470 @@ final class ServiceTest extends TestCase
     public function testConfiguration(): void
     {
         $this->assertSame($this->configuration, $this->object->getConfiguration());
+    }
+
+    /**
+     * @covers ::setupRenderer
+     * @covers ::getControllerConfig
+     * @covers ::getActionConfig
+     * @covers ::getDefaultConfig
+     * @covers ::setupRendererFromOptions
+     */
+    public function testSetupRendererMergesControllerAndActionAssets(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $this->configuration->setControllers([
+            'App\Controller\Index' => [
+                '@base_css',
+                'actions' => [
+                    'index' => ['@base_js'],
+                ],
+            ],
+        ]);
+        $this->object->build();
+        $this->object->setControllerName('App\Controller\Index');
+        $this->object->setActionName('index');
+
+        $renderer = $this->createRecordingRenderer();
+
+        $this->assertTrue($this->object->setupRenderer($renderer));
+
+        $manager = $this->object->getAssetManager();
+        /** @var RecordingStrategy $strategy */
+        $strategy = $this->object->getStrategyForRenderer($renderer);
+        $this->assertSame([$manager->get('base_css'), $manager->get('base_js')], $strategy->assets);
+    }
+
+    /**
+     * @covers ::getControllerConfig
+     * @covers ::getActionConfig
+     */
+    public function testControllerAndActionConfig(): void
+    {
+        $this->assertSame([], $this->object->getControllerConfig());
+        $this->assertSame([], $this->object->getActionConfig());
+
+        $this->configuration->setControllers([
+            'with-actions'    => [
+                '@base_css',
+                'actions' => [
+                    'list' => ['@base_js'],
+                ],
+            ],
+            'without-actions' => ['@base_js'],
+        ]);
+
+        $this->object->setControllerName('unknown');
+        $this->assertSame([], $this->object->getControllerConfig());
+        $this->assertSame([], $this->object->getActionConfig());
+
+        $this->object->setControllerName('with-actions');
+        $this->assertSame(['@base_css'], $this->object->getControllerConfig());
+        $this->assertSame([], $this->object->getActionConfig(), 'no action name set');
+
+        $this->object->setActionName('edit');
+        $this->assertSame([], $this->object->getActionConfig(), 'action without configuration');
+
+        $this->object->setActionName('list');
+        $this->assertSame(['@base_js'], $this->object->getActionConfig());
+
+        $this->object->setControllerName('without-actions');
+        $this->assertSame(['@base_js'], $this->object->getControllerConfig());
+        $this->assertSame([], $this->object->getActionConfig());
+    }
+
+    /**
+     * @covers ::setupRenderer
+     * @covers ::getRouterConfig
+     * @covers ::setupRendererFromOptions
+     */
+    public function testSetupRendererFallsBackToRouteAssets(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $this->object->build();
+        $this->object->setRouteName('home');
+
+        $renderer = $this->createRecordingRenderer();
+
+        $this->assertTrue($this->object->setupRenderer($renderer));
+        $this->assertSame(
+            [
+                $this->object->getAssetManager()->get('base_css')->getTargetPath(),
+                $this->object->getAssetManager()->get('base_js')->getTargetPath(),
+            ],
+            $this->getRecordedTargetPaths($renderer)
+        );
+    }
+
+    /**
+     * @covers ::setupRenderer
+     * @covers ::getRouterConfig
+     * @covers ::getDefaultConfig
+     */
+    public function testSetupRendererFallsBackToDefaultAssets(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $this->configuration->setDefault(['assets' => ['@base_js']]);
+        $this->object->build();
+        $this->object->setRouteName('unmatched');
+
+        $this->assertSame([], $this->object->getRouterConfig());
+
+        $renderer = $this->createRecordingRenderer();
+
+        $this->assertTrue($this->object->setupRenderer($renderer));
+        $this->assertSame(
+            [$this->object->getAssetManager()->get('base_js')->getTargetPath()],
+            $this->getRecordedTargetPaths($renderer)
+        );
+    }
+
+    /**
+     * @covers ::setupRenderer
+     * @covers ::getDefaultConfig
+     */
+    public function testSetupRendererMixesDefaultAssetsIn(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $this->configuration->setDefault([
+            'assets'  => ['@base_js'],
+            'options' => ['mixin' => true],
+        ]);
+        $this->object->build();
+        $this->object->setRouteName('home');
+
+        $renderer = $this->createRecordingRenderer();
+        $manager  = $this->object->getAssetManager();
+
+        $this->assertTrue($this->object->setupRenderer($renderer));
+        $this->assertSame(
+            [
+                $manager->get('base_js')->getTargetPath(),
+                $manager->get('base_css')->getTargetPath(),
+                $manager->get('base_js')->getTargetPath(),
+            ],
+            $this->getRecordedTargetPaths($renderer)
+        );
+    }
+
+    /**
+     * @covers ::setupRenderer
+     */
+    public function testSetupRendererReturnsFalseWithoutAnyAssets(): void
+    {
+        $this->object->setRouteName('unmatched');
+        $renderer = $this->createRecordingRenderer();
+
+        $this->assertFalse($this->object->setupRenderer($renderer));
+        $this->assertSame([], $this->getRecordedTargetPaths($renderer));
+    }
+
+    /**
+     * @covers ::setupRendererFromOptions
+     */
+    public function testSetupRendererFromOptionsWithoutStrategyThrowsException(): void
+    {
+        $renderer = $this->prophesize(RendererInterface::class)->reveal();
+
+        $this->expectException(AsseticBundle\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage(sprintf('no strategy defined for renderer "%s"', get_class($renderer)));
+
+        $this->object->setupRendererFromOptions($renderer, ['@base_css']);
+    }
+
+    /**
+     * @covers ::getStrategyForRenderer
+     */
+    public function testGetStrategyForRendererRejectsClassesNotImplementingStrategyInterface(): void
+    {
+        $renderer = $this->prophesize(RendererInterface::class)->reveal();
+        $this->configuration->addRendererToStrategy(get_class($renderer), \stdClass::class);
+
+        $this->expectException(AsseticBundle\Exception\DomainException::class);
+        $this->expectExceptionMessage('strategy class "stdClass" is not instanceof');
+
+        $this->object->getStrategyForRenderer($renderer);
+    }
+
+    /**
+     * @covers ::getStrategyForRenderer
+     */
+    public function testGetStrategyForRendererConfiguresAndReusesStrategy(): void
+    {
+        $this->configuration->setBaseUrl('http://example.com');
+        $this->configuration->setBasePath('assets');
+        $this->configuration->setDebug(true);
+        $this->configuration->setCombine(false);
+
+        $renderer = $this->createRecordingRenderer();
+        $strategy = $this->object->getStrategyForRenderer($renderer);
+
+        $this->assertInstanceOf(RecordingStrategy::class, $strategy);
+        $this->assertSame($renderer, $strategy->getRenderer());
+        $this->assertSame('http://example.com/', $strategy->getBaseUrl());
+        $this->assertSame('assets/', $strategy->getBasePath());
+        $this->assertTrue($strategy->isDebug());
+        $this->assertFalse($strategy->isCombine());
+
+        $this->configuration->setDebug(false);
+        $this->assertSame($strategy, $this->object->getStrategyForRenderer($renderer));
+        $this->assertFalse($strategy->isDebug(), 'configuration is re-applied on every call');
+    }
+
+    /**
+     * @covers ::prepareCollection
+     * @covers ::initFilters
+     */
+    public function testFiltersAreRegisteredInFilterManager(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $factory = $this->object->createAssetFactory($this->configuration->getModule('test_application'));
+
+        $existingFilter = new ConfigurableFilter('existing');
+        $this->object->getFilterManager()->set('existing', $existingFilter);
+
+        $this->object->prepareCollection(
+            [
+                'assets'  => ['css/global.css'],
+                'filters' => [
+                    'rewrite'       => Assetic\Filter\CssRewriteFilter::class,
+                    '?optional'     => ['name' => ConfigurableFilter::class],
+                    'scalar_option' => ['name' => ConfigurableFilter::class, 'option' => 'value'],
+                    'array_option'  => ['name' => ConfigurableFilter::class, 'option' => ['first', 'second']],
+                    'existing'      => ['name' => ConfigurableFilter::class, 'option' => 'ignored'],
+                ],
+            ],
+            'filtered',
+            $factory
+        );
+
+        $filterManager = $this->object->getFilterManager();
+
+        $this->assertInstanceOf(Assetic\Filter\CssRewriteFilter::class, $filterManager->get('rewrite'));
+        $this->assertTrue($filterManager->has('optional'));
+        $this->assertFalse($filterManager->has('?optional'));
+        $this->assertSame([], $filterManager->get('optional')->arguments);
+        $this->assertSame(['value'], $filterManager->get('scalar_option')->arguments);
+        $this->assertSame(['first', 'second'], $filterManager->get('array_option')->arguments);
+        $this->assertSame($existingFilter, $filterManager->get('existing'));
+
+        $this->assertTrue($this->object->getAssetManager()->has('filtered'));
+    }
+
+    /**
+     * @covers ::prepareCollection
+     * @covers ::initFilters
+     */
+    public function testFilterArrayWithoutNameThrowsException(): void
+    {
+        $factory = $this->object->createAssetFactory($this->configuration->getModule('test_application'));
+
+        $this->expectException(AsseticBundle\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Filter "broken" required option "name"');
+
+        $this->object->prepareCollection(['filters' => ['broken' => ['option' => 'x']]], 'broken', $factory);
+    }
+
+    /**
+     * @covers ::prepareCollection
+     * @covers ::initFilters
+     */
+    public function testFilterWithInvalidDefinitionThrowsException(): void
+    {
+        $factory = $this->object->createAssetFactory($this->configuration->getModule('test_application'));
+
+        $this->expectException(AsseticBundle\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Name of filter could not be found.');
+
+        $this->object->prepareCollection(['filters' => ['broken' => 42]], 'broken', $factory);
+    }
+
+    /**
+     * @covers ::build
+     * @covers ::prepareCollection
+     * @covers ::cacheAsset
+     */
+    public function testAssetsAreWrappedInCacheWhenCacheIsEnabled(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $this->configuration->setCacheEnabled(true);
+        $this->configuration->setCachePath(TEST_CACHE_DIR);
+
+        $this->object->build();
+
+        $this->assertInstanceOf(Assetic\Asset\AssetCache::class, $this->object->getAssetManager()->get('base_css'));
+        $this->assertInstanceOf(Assetic\Asset\AssetCache::class, $this->object->getAssetManager()->get('base_js'));
+    }
+
+    /**
+     * @covers ::build
+     * @covers ::writeAsset
+     */
+    public function testNothingIsWrittenWhenBuildOnRequestIsDisabled(): void
+    {
+        $webPath = $this->createTemporaryDirectory(TEST_PUBLIC_DIR);
+        $this->configuration->setWebPath($webPath);
+        $this->configuration->setBuildOnRequest(false);
+
+        $this->object->build();
+
+        $this->assertSame(['.', '..'], scandir($webPath));
+    }
+
+    /**
+     * @covers ::build
+     * @covers ::moveRaw
+     * @covers ::writeAsset
+     * @covers ::write
+     */
+    public function testRawAssetsAreCopiedWithOrWithoutSourcePath(): void
+    {
+        $webPath = $this->createTemporaryDirectory(TEST_PUBLIC_DIR);
+        $this->configuration->setWebPath($webPath);
+        $this->configuration->setWriteIfChanged(false);
+
+        $this->object->build();
+
+        $this->assertFileEquals(TEST_ASSETS_DIR . '/images/admon-bug.png', $webPath . '/images/admon-bug.png');
+        $this->assertFileEquals(TEST_ASSETS_DIR . '/fonts/testfont.txt', $webPath . '/public2/fonts/test/testfont.txt');
+    }
+
+    /**
+     * @covers ::writeAsset
+     * @covers ::write
+     */
+    public function testDebugModeWithoutCombineWritesEveryLeafWithConfiguredUmask(): void
+    {
+        $webPath = $this->createTemporaryDirectory(TEST_PUBLIC_DIR);
+        $this->configuration->setWebPath($webPath);
+        $this->configuration->setBuildOnRequest(false);
+        $this->configuration->setDebug(true);
+        $this->configuration->setCombine(false);
+        $this->configuration->setWriteIfChanged(false);
+        $this->configuration->setUmask(0077);
+
+        $this->object->build();
+        $this->configuration->setBuildOnRequest(true);
+
+        $collection = $this->object->getAssetManager()->get('base_css');
+        $factory    = $this->object->createAssetFactory($this->configuration->getModule('test_application'));
+
+        $umaskBefore = umask();
+        $this->object->writeAsset($collection, $factory);
+
+        $this->assertSame($umaskBefore, umask(), 'umask must be restored after writing');
+        $this->assertFileDoesNotExist($webPath . '/' . $collection->getTargetPath());
+
+        $leafPaths = [];
+        foreach ($collection as $leaf) {
+            $leafPaths[] = $webPath . '/' . $leaf->getTargetPath();
+        }
+
+        $this->assertCount(1, $leafPaths);
+        $this->assertFileExists($leafPaths[0]);
+        $this->assertSame(0600, fileperms($leafPaths[0]) & 0777, 'file is written with the configured umask');
+    }
+
+
+    /**
+     * @covers ::prepareCollection
+     * @covers ::initFilters
+     */
+    public function testFilterListedWithoutAliasIsReferencedByItsName(): void
+    {
+        $this->configuration->setBuildOnRequest(false);
+        $factory = $this->object->createAssetFactory($this->configuration->getModule('test_application'));
+
+        $registeredFilter = new ConfigurableFilter('registered');
+        $this->object->getFilterManager()->set('registered', $registeredFilter);
+
+        $this->object->prepareCollection(
+            [
+                'assets'  => ['css/global.css'],
+                'filters' => ['registered'],
+            ],
+            'unaliased',
+            $factory
+        );
+
+        $this->assertFalse($this->object->getFilterManager()->has('0'), 'numeric key is not used as filter alias');
+        $this->assertSame($registeredFilter, $this->object->getFilterManager()->get('registered'));
+
+        $asset = $this->object->getAssetManager()->get('unaliased');
+        $this->assertContains($registeredFilter, $asset->getFilters());
+    }
+
+    /**
+     * Defensive guard: the strategy name vanishing between the "has" check and the lookup.
+     *
+     * @covers ::getStrategyForRenderer
+     */
+    public function testGetStrategyForRendererThrowsWhenStrategyNameDisappears(): void
+    {
+        $renderer      = $this->prophesize(RendererInterface::class)->reveal();
+        $configuration = new VanishingStrategyConfiguration($this->defaultOptions);
+        $service       = new AsseticBundle\Service($configuration);
+
+        $this->expectException(AsseticBundle\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage(sprintf('No strategy defined for renderer "%s"', get_class($renderer)));
+
+        $service->getStrategyForRenderer($renderer);
+    }
+
+}
+
+/**
+ * Strategy used to observe which assets the service hands to the view layer.
+ */
+final class RecordingStrategy extends AsseticBundle\View\AbstractStrategy
+{
+
+    /**
+     * @var array<int, Assetic\Contracts\Asset\AssetInterface>
+     */
+    public array $assets = [];
+
+    public function setupAsset(Assetic\Contracts\Asset\AssetInterface $asset): void
+    {
+        $this->assets[] = $asset;
+    }
+
+}
+
+/**
+ * Filter that records the constructor arguments it was created with.
+ */
+final class ConfigurableFilter implements Assetic\Contracts\Filter\FilterInterface
+{
+
+    public array $arguments;
+
+    public function __construct(...$arguments)
+    {
+        $this->arguments = $arguments;
+    }
+
+    public function filterLoad(Assetic\Contracts\Asset\AssetInterface $asset)
+    {
+    }
+
+    public function filterDump(Assetic\Contracts\Asset\AssetInterface $asset)
+    {
+    }
+
+}
+
+/**
+ * Configuration that reports a strategy exactly once, then forgets about it.
+ */
+final class VanishingStrategyConfiguration extends AsseticBundle\Configuration
+{
+
+    private int $calls = 0;
+
+    public function getStrategyNameForRenderer(string $rendererName, ?string $default = null): ?string
+    {
+        return 0 === $this->calls++ ? AsseticBundle\View\NoneStrategy::class : null;
     }
 
 }

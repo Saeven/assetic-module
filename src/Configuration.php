@@ -147,7 +147,7 @@ class Configuration
     /**
      * @throws Exception\RuntimeException
      */
-    public function getWebPath(string $file = null): ?string
+    public function getWebPath(?string $file = null): ?string
     {
         if (null === $this->webPath) {
             throw new Exception\RuntimeException('Web path is not set');
@@ -208,7 +208,7 @@ class Configuration
         return $this->routes;
     }
 
-    public function getRoute(string $name, array $default = null): ?array
+    public function getRoute(string $name, ?array $default = null): ?array
     {
         $assets       = [];
         $routeMatched = false;
@@ -235,7 +235,7 @@ class Configuration
         return $this->controllers;
     }
 
-    public function getController(string $name, array $default = null): ?array
+    public function getController(string $name, ?array $default = null): ?array
     {
         return array_key_exists($name, $this->controllers) ? $this->controllers[$name] : $default;
     }
@@ -259,7 +259,7 @@ class Configuration
         return $this->modules;
     }
 
-    public function getModule(string $name, array $default = null): ?array
+    public function getModule(string $name, ?array $default = null): ?array
     {
         $lowername = strtolower($name);
         return array_key_exists($lowername, $this->modules) ? $this->modules[$lowername] : $default;
@@ -331,7 +331,7 @@ class Configuration
         $this->rendererToStrategy[$rendererClass] = $strategyClass;
     }
 
-    public function getStrategyNameForRenderer(string $rendererName, string $default = null): ?string
+    public function getStrategyNameForRenderer(string $rendererName, ?string $default = null): ?string
     {
         return array_key_exists($rendererName, $this->rendererToStrategy) ? $this->rendererToStrategy[$rendererName] : $default;
     }
